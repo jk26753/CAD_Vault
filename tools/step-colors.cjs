@@ -3,10 +3,13 @@
 //
 // Usage, from the CAD_Vault folder (needs frontend\node_modules, i.e. after npm ci):
 //   node tools\step-colors.cjs "C:\path\to\part.step" ["C:\path\to\another.step" ...]
+// Add --parts to also list every part (body) with its body colour and face colours:
+//   node tools\step-colors.cjs --parts "C:\path\to\assembly.step"
 const fs = require('fs');
 const path = require('path');
 
-const files = process.argv.slice(2);
+const showParts = process.argv.includes('--parts');
+const files = process.argv.slice(2).filter((a) => a !== '--parts');
 if (!files.length) {
   console.log('Usage: node tools\\step-colors.cjs <file.step> [more files...]');
   process.exit(1);
@@ -34,5 +37,22 @@ require(occtPath)().then((occt) => {
     else verdict = 'Colours are stored PER BODY: the current viewer shows these.';
     console.log(`\n${f}\n  STEP schema: ${schema}\n  bodies: ${r.meshes.length} (${bodyColoured} with a body colour)` +
       `\n  faces: ${faces} (${faceColoured} with a face colour)\n  colours found: ${[...colours].join(' ') || 'none'}\n  => ${verdict}`);
+    if (showParts) {
+      // One line per distinct part: how many copies, body colour, and any face colours.
+      const parts = new Map();
+      for (const m of r.meshes) {
+        const faceCols = {};
+        for (const bf of m.brep_faces || []) if (bf.color) faceCols[hex(bf.color)] = (faceCols[hex(bf.color)] || 0) + 1;
+        const key = `${m.name || '(no name)'}|${m.color ? hex(m.color) : 'none'}|${JSON.stringify(faceCols)}`;
+        const e = parts.get(key) || { name: m.name || '(no name)', body: m.color ? hex(m.color) : 'none', faceCols, faces: (m.brep_faces || []).length, copies: 0 };
+        e.copies++;
+        parts.set(key, e);
+      }
+      console.log('  parts (name | copies | body colour | face colours):');
+      for (const e of [...parts.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+        const fc = Object.entries(e.faceCols).map(([c, n]) => `${c} on ${n}/${e.faces} faces`).join(', ') || '-';
+        console.log(`    ${e.name.slice(0, 60).padEnd(60)} | x${String(e.copies).padEnd(3)} | ${e.body.padEnd(7)} | ${fc}`);
+      }
+    }
   }
 });
