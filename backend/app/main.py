@@ -204,6 +204,18 @@ async def upload(
     )
     d.mkdir(parents=True, exist_ok=True)
     p = d / safe(upload.filename or "file")
+    if role == "preview":
+        # Generated previews replace the model's previous preview of the same kind (.glb or
+        # .png), so regenerating never piles up old files. Removed before the new file is
+        # written, in case the old one has the same name.
+        for old in [
+            x
+            for x in db.scalars(select(File).where(File.model_id == mid, File.role == "preview"))
+            if Path(x.original_name).suffix.lower() == p.suffix.lower()
+        ]:
+            (settings.storage_root / old.relative_path).unlink(missing_ok=True)
+            db.delete(old)
+        db.flush()
     data = await upload.read()
     p.write_bytes(data)
     if role == "pack_and_go" and p.suffix.lower() == ".zip":

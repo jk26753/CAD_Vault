@@ -4,6 +4,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { API, type F } from '../api';
+// Cached preview file names. Bump the version when previews must be rebuilt: a model whose saved
+// preview has an older name regenerates it from its STEP file the next time it is opened.
+// v2: STEP colours are now read as sRGB (v1 previews were washed out).
+const PREVIEW_GLB = 'preview_v2.glb';
+const PREVIEW_PNG = 'thumbnail_v2.png';
+
 export default function Viewer({
   modelId,
   files,
@@ -16,7 +22,10 @@ export default function Viewer({
   const ref = useRef<HTMLDivElement>(null),
     [msg, setMsg] = useState(''),
     source = files.find((f) => f.role === 'source'),
-    glb = files.find((f) => f.role === 'preview' && f.original_name.endsWith('.glb'));
+    previews = files.filter((f) => f.role === 'preview' && f.original_name.endsWith('.glb')),
+    // Use the current-version preview. An older one is only used when there is no STEP file to
+    // rebuild from.
+    glb = previews.find((f) => f.original_name === PREVIEW_GLB) ?? (source ? undefined : previews[0]);
   useEffect(() => {
     if (!ref.current) return;
     const h = ref.current;
@@ -81,7 +90,11 @@ export default function Viewer({
             new T.Mesh(
               x,
               new T.MeshStandardMaterial({
-                color: m.color ? new T.Color(...m.color) : new T.Color(0xcbd5e1),
+                // STEP colours are ordinary screen (sRGB) values; without saying so, three.js
+                // treats them as linear and they render much lighter (greys look white).
+                color: m.color
+                  ? new T.Color().setRGB(m.color[0], m.color[1], m.color[2], T.SRGBColorSpace)
+                  : new T.Color(0xcbd5e1),
                 roughness: 0.7,
                 side: T.DoubleSide,
               }),
@@ -96,12 +109,12 @@ export default function Viewer({
             binary: true,
           }),
         );
-        await up(new Blob([a]), 'preview.glb');
+        await up(new Blob([a]), PREVIEW_GLB);
         r.render(s, c);
         const png = await new Promise<Blob>((ok, no) =>
           r.domElement.toBlob((x) => (x ? ok(x) : no(Error())), 'image/png'),
         );
-        await up(png, 'thumbnail_dark.png');
+        await up(png, PREVIEW_PNG);
         await reload();
         setMsg('');
       } catch (e) {
