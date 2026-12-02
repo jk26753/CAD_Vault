@@ -25,16 +25,18 @@ require(occtPath)().then((occt) => {
     if (!r.success) { console.log(`\n${f}\n  could not be read`); continue; }
     let bodyColoured = 0, faces = 0, faceColoured = 0;
     const colours = new Set();
-    const hex = (c) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+    // The reader gives linear RGB; convert to normal (sRGB) colours, as SolidWorks shows them.
+    const toSrgb = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+    const hex = (c) => '#' + c.map((v) => Math.round(Math.min(1, toSrgb(v)) * 255).toString(16).padStart(2, '0')).join('');
     for (const m of r.meshes) {
       if (m.color) { bodyColoured++; colours.add(hex(m.color)); }
       for (const bf of m.brep_faces || []) { faces++; if (bf.color) { faceColoured++; colours.add(hex(bf.color)); } }
     }
     let verdict;
     if (!colours.size) verdict = 'NO COLOURS in the file: re-export from SolidWorks as STEP AP214 or AP242 with appearances included.';
-    else if (faceColoured && faceColoured >= faces / 2) verdict = 'Colours are stored PER FACE: the current viewer ignores these.';
-    else if (faceColoured) verdict = 'Mostly per-body colours, plus some per-face colours (ignored by the current viewer).';
-    else verdict = 'Colours are stored PER BODY: the current viewer shows these.';
+    else if (faceColoured && faceColoured >= faces / 2) verdict = 'Colours are stored mostly PER FACE (the viewer shows these).';
+    else if (faceColoured) verdict = 'Per-body colours plus some per-face colours (the viewer shows both).';
+    else verdict = 'Colours are stored PER BODY (the viewer shows these).';
     console.log(`\n${f}\n  STEP schema: ${schema}\n  bodies: ${r.meshes.length} (${bodyColoured} with a body colour)` +
       `\n  faces: ${faces} (${faceColoured} with a face colour)\n  colours found: ${[...colours].join(' ') || 'none'}\n  => ${verdict}`);
     if (showParts) {

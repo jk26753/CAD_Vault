@@ -19,7 +19,13 @@ self.onmessage = async (e: MessageEvent<{ buffer: ArrayBuffer }>) => {
           ? new Float32Array(x.attributes.normal.array)
           : undefined,
         indices = new Uint32Array(x.index.array);
-      meshes.push({ positions, normals, indices, color: x.color });
+      // Per-face colours: triangle ranges [first, last] with an optional colour.
+      const faces = (x.brep_faces || []).map((f: any) => ({
+        first: f.first,
+        last: f.last,
+        color: f.color,
+      }));
+      meshes.push({ positions, normals, indices, color: x.color, faces });
       transfer.push(positions.buffer, indices.buffer);
       if (normals) transfer.push(normals.buffer);
     }

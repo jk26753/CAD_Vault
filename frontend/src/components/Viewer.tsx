@@ -6,9 +6,10 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { API, type F } from '../api';
 // Cached preview file names. Bump the version when previews must be rebuilt: a model whose saved
 // preview has an older name regenerates it from its STEP file the next time it is opened.
-// v2: STEP colours are now read as sRGB (v1 previews were washed out).
-const PREVIEW_GLB = 'preview_v2.glb';
-const PREVIEW_PNG = 'thumbnail_v2.png';
+// v3: per-face colours, softer lighting, and colours used as the reader gives them (v2 previews
+// had colours darkened by mistake).
+const PREVIEW_GLB = 'preview_v3.glb';
+const PREVIEW_PNG = 'thumbnail_v3.png';
 
 export default function Viewer({
   modelId,
@@ -36,9 +37,11 @@ export default function Viewer({
       r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     h.replaceChildren(r.domElement);
     const o = new OrbitControls(c, r.domElement);
-    s.add(new T.HemisphereLight(0xffffff, 0x334155, 2.3));
-    const l = new T.DirectionalLight(0xffffff, 2.5);
-    l.position.set(100, 150, 100);
+    // Lighting tuned so faces show close to their true CAD colour: lit (top) faces about 92% of
+    // the part colour, sides about 25% darker. (Previously pale parts were washed out to white.)
+    s.add(new T.HemisphereLight(0xffffff, 0x334155, 1.4));
+    const l = new T.DirectionalLight(0xffffff, 1.8);
+    l.position.set(100, 150, 50); // off the diagonal, so front and side faces shade differently
     s.add(l);
     const fit = (x: T.Object3D) => {
       const b = new T.Box3().setFromObject(x),
@@ -86,20 +89,38 @@ export default function Viewer({
             ? x.setAttribute('normal', new T.BufferAttribute(m.normals, 3))
             : x.computeVertexNormals();
           x.setIndex(new T.BufferAttribute(m.indices, 1));
-          g.add(
-            new T.Mesh(
-              x,
-              new T.MeshStandardMaterial({
-                // STEP colours are ordinary screen (sRGB) values; without saying so, three.js
-                // treats them as linear and they render much lighter (greys look white).
-                color: m.color
-                  ? new T.Color().setRGB(m.color[0], m.color[1], m.color[2], T.SRGBColorSpace)
-                  : new T.Color(0xcbd5e1),
-                roughness: 0.7,
-                side: T.DoubleSide,
-              }),
-            ),
-          );
+          // Colours from the STEP reader (occt-import-js) are already linear RGB, which is what
+          // three.js expects, so they are used as-is. Each face may override the body colour.
+          const material = (rgb?: number[]) =>
+            new T.MeshStandardMaterial({
+              color: rgb ? new T.Color(rgb[0], rgb[1], rgb[2]) : new T.Color(0xcbd5e1),
+              roughness: 0.7,
+              side: T.DoubleSide,
+            });
+          const materials = [material(m.color)];
+          const byColour = new Map<string, number>();
+          let start = 0,
+            current = 0;
+          // Group consecutive triangles that share a colour (3 indices per triangle).
+          for (const f of m.faces as { first: number; last: number; color: number[] | null }[]) {
+            let idx = 0;
+            if (f.color) {
+              const key = f.color.join(',');
+              if (!byColour.has(key)) byColour.set(key, materials.push(material(f.color)) - 1);
+              idx = byColour.get(key)!;
+            }
+            if (idx !== current) {
+              if (f.first > start) x.addGroup(start * 3, (f.first - start) * 3, current);
+              start = f.first;
+              current = idx;
+            }
+          }
+          const triangles = m.indices.length / 3;
+          if (materials.length === 1) g.add(new T.Mesh(x, materials[0]));
+          else {
+            if (triangles > start) x.addGroup(start * 3, (triangles - start) * 3, current);
+            g.add(new T.Mesh(x, materials));
+          }
         }
         s.add(g);
         fit(g);
